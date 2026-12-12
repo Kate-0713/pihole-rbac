@@ -5,7 +5,7 @@
 //   go tool -modfile=tools/go.mod <name>
 module github.com/Kate-0713/pihole-rbac/tools
 
-go 1.27.4
+go 1.27.5
 
 tool (
 	github.com/google/go-licenses/v2
