@@ -224,6 +224,7 @@ func serve() error {
 	if err := logDests.Start(ctx); err != nil {
 		return err
 	}
+	defer logDests.Close() // runs before st.Close
 	auditLog.SetSink(func(e audit.Entry) {
 		notifier.Notify(e)
 		logDests.Nudge()

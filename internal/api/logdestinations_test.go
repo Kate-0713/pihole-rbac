@@ -23,7 +23,7 @@ func withLogDestinations(t *testing.T) func(*Options) {
 			Store: o.Store, Audit: o.Audit, Hostname: "test", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(func() { cancel(); svc.Wait() })
+		t.Cleanup(func() { cancel(); svc.Close() })
 		if err := svc.Start(ctx); err != nil {
 			t.Fatal(err)
 		}

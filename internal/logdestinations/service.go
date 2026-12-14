@@ -18,7 +18,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,6 +124,7 @@ type Service struct {
 	rmu       sync.Mutex
 	root      context.Context
 	running   map[int64]*runner
+	closed    bool             // Close was called: no forwarder starts again
 	forwarded *metrics.Counter // nil without Metrics
 	names     map[int64]string // each started destination's current name, for the metric label
 	wg        sync.WaitGroup
@@ -762,7 +765,7 @@ func (s *Service) startByID(ctx context.Context, id int64) {
 func (s *Service) startRow(d Destination) {
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
-	if s.root == nil || s.root.Err() != nil || s.running[d.ID] != nil {
+	if s.closed || s.root == nil || s.root.Err() != nil || s.running[d.ID] != nil {
 		return
 	}
 	if s.running == nil {
@@ -832,8 +835,24 @@ func (s *Service) Nudge() {
 	}
 }
 
-// Wait returns when every background send to an old destination has finished. For tests and shutdown.
+// Wait returns when every background send to an old destination has finished. Forwarders keep running; use Close to
+// stop them.
 func (s *Service) Wait() { s.wg.Wait() }
+
+// Close finishes any send to an old destination, then stops every forwarder and waits for it, so that nothing is
+// using the store when it returns. Call it before closing the store.
+func (s *Service) Close() {
+	s.mu.Lock() // no change in progress
+	defer s.mu.Unlock()
+	s.wg.Wait()
+	s.rmu.Lock()
+	s.closed = true
+	ids := slices.Collect(maps.Keys(s.running))
+	s.rmu.Unlock()
+	for _, id := range ids {
+		s.stop(id)
+	}
+}
 
 func (s *Service) onFailing(o syslogfwd.Outage) {
 	s.record(audit.Entry{

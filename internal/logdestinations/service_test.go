@@ -9,6 +9,8 @@ import (
 	"github.com/Kate-0713/pihole-rbac/internal/metrics/metricstest"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +52,7 @@ func newEnv(t *testing.T, modify ...func(*Service)) *env {
 	}
 	al.SetSink(func(audit.Entry) { svc.Nudge() })
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() { cancel(); svc.Wait() })
+	t.Cleanup(func() { cancel(); svc.Close() })
 	if err := svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +554,7 @@ func TestStartRunsEnabledDestinations(t *testing.T) {
 	// A second service over the same store, as after a restart.
 	again := &Service{Store: e.st, Audit: e.svc.Audit, Hostname: "host", Tune: e.svc.Tune}
 	rctx, cancel := context.WithCancel(ctx)
-	defer func() { cancel(); again.Wait() }()
+	defer func() { cancel(); again.Close() }()
 	if err := again.Start(rctx); err != nil {
 		t.Fatal(err)
 	}
@@ -561,6 +563,26 @@ func TestStartRunsEnabledDestinations(t *testing.T) {
 	again.rmu.Unlock()
 	if n != 1 {
 		t.Fatalf("%d forwarders running", n)
+	}
+}
+
+// A forwarder still running when the store closes keeps the database file open, which Windows won't delete.
+func TestCloseWaitsForForwarders(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.svc.Create(context.Background(), e.admin, tcp("Main", syslogtest.NewTCP(t))); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.rmu.Lock()
+	runners := slices.Collect(maps.Values(e.svc.running))
+	e.svc.rmu.Unlock()
+	if len(runners) != 1 {
+		t.Fatalf("%d forwarders running", len(runners))
+	}
+	e.svc.Close()
+	select {
+	case <-runners[0].done:
+	default:
+		t.Fatal("Close returned with a forwarder still running")
 	}
 }
 
